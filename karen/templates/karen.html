@@ -1,0 +1,882 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Karen</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #2a313c; --text: #e6edf3; --muted: #8b949e;
+    --accent: #e5383b; --accent2: #3a86ff; --user: #1f3a5f; --karen: #22272e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+           border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; letter-spacing: 4px; }
+  header h1 span { color: var(--accent); }
+  .muted { color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px;
+         padding: 16px; height: calc(100vh - 53px); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } }
+
+  /* --- cam --- */
+  .cam { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .cam-wrap { position: relative; background: #000; border: 1px solid var(--line); border-radius: 8px;
+              overflow: hidden; }
+  video { display: block; width: 100%; height: auto; }    /* giữ đúng tỉ lệ cam -> khung chọn khớp ảnh */
+  video.mirror { transform: scaleX(-1); }                  /* lật như gương; ảnh gửi Karen/YOLO cũng lật theo */
+  #overlay { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+  #camError { display: none; padding: 40px 20px; text-align: center; color: #ffb4b4; }
+  .cam-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  /* --- chat --- */
+  .chat { display: flex; flex-direction: column; min-height: 0; background: var(--panel);
+          border: 1px solid var(--line); border-radius: 8px; }
+  #log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+         min-height: 300px; }
+  .msg { max-width: 90%; padding: 8px 12px; border-radius: 10px; white-space: pre-wrap; word-wrap: break-word; }
+  .msg.user { align-self: flex-end; background: var(--user); }
+  .msg.karen { align-self: flex-start; background: var(--karen); border-left: 3px solid var(--accent); }
+  .msg img { display: block; max-width: 200px; max-height: 150px; border-radius: 6px; margin-bottom: 6px; }
+  .msg .stats { margin-top: 4px; font-size: 12px; color: var(--muted); }
+  .msg.err { border-left-color: #ff7b72; color: #ffb4b4; }
+  .typing .txt:empty::after { content: "Karen đang nhìn…"; color: var(--muted); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px 0; }
+  .chip { background: none; border: 1px solid var(--line); color: var(--muted); border-radius: 999px;
+          padding: 3px 10px; font-size: 13px; cursor: pointer; }
+  .chip:hover { color: var(--text); border-color: var(--muted); }
+  form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
+  textarea { width: 100%; resize: none; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+             border-radius: 6px; padding: 8px; font: inherit; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+           padding: 6px 12px; font: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; margin-left: auto; }
+  button:disabled { opacity: .5; cursor: wait; }
+  label { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 14px; }
+  #mic.rec { background: var(--accent); border-color: var(--accent); color: #fff; animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .7; } }
+  #level { display: none; height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+  #level div { height: 100%; width: 0; background: var(--accent2); transition: width 50ms linear; }
+  #hint:empty { display: none; }
+  /* chấm trạng thái nghe tên: xám = tạm nghỉ, xanh = đang chờ gọi "Karen", đỏ = đang ghi câu hỏi */
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #555; flex: none; }
+  .dot.on { background: #2ea043; animation: pulse 2s infinite; }
+  .dot.rec { background: var(--accent); }
+  select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+           padding: 4px; font: inherit; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>KAR<span>E</span>N</h1>
+  <span class="muted">model {{ model }}</span>
+</header>
+
+<main>
+  <section class="cam">
+    <div class="cam-wrap">
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div id="camError"></div>
+    </div>
+    <div class="cam-bar">
+      <span class="muted" id="camInfo">Đang mở cam…</span>
+      <span class="muted">· Bấm vào khung xanh để hỏi về vật đó · kéo chuột để tự khoanh · Esc để bỏ chọn</span>
+      <label style="margin-left:auto" title="Hiện hình như soi gương (giống Zoom/Meet). Karen cũng nhìn hình đã lật, nên trái/phải của Karen khớp với màn hình. Riêng câu hỏi đọc chữ thì Karen nhìn ảnh thật.">
+        <input type="checkbox" id="mirror" checked> Lật gương</label>
+      {% if co_mat %}<label><input type="checkbox" id="hudOn" checked> HUD</label>{% endif %}
+      <button id="clearBox" type="button">Bỏ chọn</button>
+    </div>
+  </section>
+
+  <section class="chat">
+    <div id="log"></div>
+    <div class="chips">
+      <button class="chip" type="button">Trước mặt tôi có gì?</button>
+      <button class="chip" type="button">Đây là cái gì?</button>
+      <button class="chip" type="button">Đọc chữ trong hình giúp tôi.</button>
+    </div>
+    <form id="form">
+      <textarea id="q" rows="2" placeholder="Hỏi Karen… (Enter để gửi, Shift+Enter xuống dòng)"></textarea>
+      <div id="level"><div></div></div>
+      <span class="muted" id="hint"></span>
+      <div class="row">
+        {% if co_tai %}
+        <button type="button" id="mic" title="Bấm (hoặc phím Space khi không gõ chữ) rồi nói; im lặng 1 giây là tự dừng">🎤 Nói</button>
+        <label><input type="checkbox" id="autoSend" checked> Tự gửi</label>
+        {% endif %}
+        {% if co_ten %}
+        <label title="Gọi &quot;Karen&quot; (đọc kiểu tiếng Anh như trong phim) là Karen tự bật mic nghe câu hỏi. Tạm nghỉ khi Karen đang nói.">
+          <span class="dot" id="wakeDot"></span><input type="checkbox" id="wakeOn" checked> Gọi "Karen"</label>
+        <select id="wakeLevel" title="Độ nhạy khi nghe tên: cao = dễ nghe thấy hơn nhưng thỉnh thoảng nghe nhầm">
+          <option value="1">nhạy: thấp</option><option value="2">nhạy: vừa</option><option value="3" selected>nhạy: cao</option>
+        </select>
+        {% endif %}
+        <label><input type="checkbox" id="sendImage" checked> Gửi kèm hình</label>
+        {% if co_giong %}
+        <label><input type="checkbox" id="voiceOn" checked> Karen nói</label>
+        <button type="button" id="hush" title="Dừng đọc">Im lặng</button>
+        {% endif %}
+        <button type="button" id="reset">Xoá hội thoại</button>
+        <button type="submit" class="primary" id="send">Gửi</button>
+      </div>
+    </form>
+  </section>
+</main>
+
+<script>
+const video = document.getElementById('video');
+const overlay = document.getElementById('overlay');
+const ctx = overlay.getContext('2d');
+const log = document.getElementById('log');
+const q = document.getElementById('q');
+const sendBtn = document.getElementById('send');
+const sendImage = document.getElementById('sendImage');
+let box = null;          // vùng đã chọn [x1, y1, x2, y2], toạ độ tỉ lệ 0..1 của khung hình
+let dragStart = null;
+
+// ---------------------------------------------------------------- mở cam
+async function startCam() {
+  const err = document.getElementById('camError');
+  const fail = (msg) => { err.style.display = 'block'; err.textContent = msg;
+                          video.style.display = 'none'; overlay.style.display = 'none';
+                          document.getElementById('camInfo').textContent = 'Không có cam'; };
+  if (!window.isSecureContext || !navigator.mediaDevices) {
+    return fail('Trình duyệt chỉ cho dùng cam khi trang mở bằng https hoặc localhost. ' +
+                'Hãy chạy SSH tunnel trên laptop rồi mở http://localhost:5002');
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia(
+      { video: { width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    video.srcObject = stream;
+    await video.play();
+    document.getElementById('camInfo').textContent = `Cam: ${video.videoWidth}×${video.videoHeight}`;
+    resizeOverlay();
+    if (hudOn) hudLoop();
+  } catch (e) {
+    fail('Không mở được cam: ' + e.message + '. Kiểm tra trình duyệt đã được cho phép dùng cam chưa.');
+  }
+}
+
+// ---------------------------------------------------------------- chọn vùng
+function resizeOverlay() {
+  const r = overlay.getBoundingClientRect();
+  overlay.width = r.width * devicePixelRatio;
+  overlay.height = r.height * devicePixelRatio;
+  draw(box);
+}
+window.addEventListener('resize', resizeOverlay);
+video.addEventListener('resize', resizeOverlay);   // cam đổi độ phân giải
+
+const clamp = (v) => Math.min(1, Math.max(0, v));
+function pos(e) {
+  // vị trí chuột -> toạ độ tỉ lệ 0..1 trên hình đang hiện (đã lật nếu bật Lật gương)
+  const r = overlay.getBoundingClientRect();
+  return [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)];
+}
+function rectFrom(a, b) {
+  return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+}
+function squareAround(p) {
+  // ô vuông cạnh = 30% cạnh ngắn của khung hình, đổi ra tỉ lệ theo từng trục
+  const W = video.videoWidth || 16, H = video.videoHeight || 9;
+  const side = 0.3 * Math.min(W, H), sx = side / W, sy = side / H;
+  const x1 = Math.min(Math.max(p[0] - sx / 2, 0), 1 - sx);
+  const y1 = Math.min(Math.max(p[1] - sy / 2, 0), 1 - sy);
+  return [x1, y1, x1 + sx, y1 + sy];
+}
+// ---------------------------------------------------------------- HUD (YOLO)
+const hudOn = document.getElementById('hudOn');      // null nếu web chạy --no-eyes
+const hud = { vat: [], fps: 0, last: 0, pause: false };
+let dragRect = null;                                  // khung đang kéo dở (chưa thả chuột)
+
+// ---------------------------------------------------------------- lật gương
+// Cam laptop quay vào mặt mình; hình chưa lật thì giơ tay phải lại thấy ở bên trái màn hình.
+// "Lật gương" lật hình hiển thị VÀ ảnh gửi cho YOLO/Karen (drawVideo), nên Karen thấy đúng như bạn thấy:
+// Karen nói "bên trái" = bên trái màn hình = tay trái của bạn (như soi gương). Khung YOLO và vùng chọn
+// tính luôn theo hình đã lật nên vẽ thẳng lên màn hình, không phải đổi gì.
+// Ngoại lệ: câu hỏi đọc chữ thì gửi ảnh thật (chữ trong gương bị ngược, Karen không đọc được).
+const mirror = document.getElementById('mirror');
+try { mirror.checked = localStorage.getItem('karen.mirror') !== '0'; } catch (e) { /* chế độ ẩn danh */ }
+const flipX = (b) => [1 - b[2], b[1], 1 - b[0], b[3]];   // đổi vùng chọn giữa hình lật và ảnh thật: x -> 1 - x
+const laDocChu = (q) => /đọc|chữ|viết gì|ghi gì/.test(q.normalize('NFC').toLowerCase());
+function applyMirror() {
+  video.classList.toggle('mirror', mirror.checked);
+  try { localStorage.setItem('karen.mirror', mirror.checked ? '1' : '0'); } catch (e) {}
+  box = null;                       // toạ độ cũ tính theo hình trước khi đổi -> bỏ
+  hud.vat = [];
+  draw();
+}
+mirror.onchange = applyMirror;
+applyMirror();
+
+// Vẽ mọi thứ lên lớp trong suốt phủ trên video: làm tối ngoài vùng chọn -> khung YOLO -> viền vùng chọn.
+function draw() {
+  const W = overlay.width, H = overlay.height, k = devicePixelRatio;
+  const sel = dragRect || box;
+  ctx.clearRect(0, 0, W, H);
+  const r = sel && [sel[0] * W, sel[1] * H, (sel[2] - sel[0]) * W, (sel[3] - sel[1]) * H];
+  if (r) {
+    ctx.fillStyle = 'rgba(0,0,0,.45)';              // làm tối phần ngoài vùng chọn
+    ctx.fillRect(0, 0, W, H);
+    ctx.clearRect(...r);
+  }
+  if (hudOn && hudOn.checked) {
+    ctx.lineWidth = 2 * k;
+    ctx.font = `${13 * k}px system-ui, sans-serif`;
+    ctx.textBaseline = 'top';
+    for (const v of hud.vat) {
+      const [x1, y1, x2, y2] = v.box;
+      const x = x1 * W, y = y1 * H;
+      ctx.strokeStyle = '#3a86ff';
+      ctx.strokeRect(x, y, (x2 - x1) * W, (y2 - y1) * H);
+      const nhan = `${v.nhan} ${Math.round(v.conf * 100)}%`;
+      const tw = ctx.measureText(nhan).width + 8 * k, th = 18 * k;
+      const ly = y >= th ? y - th : y;                // nhãn nằm trên khung (sát mép trên thì nằm trong)
+      ctx.fillStyle = 'rgba(58,134,255,.85)';
+      ctx.fillRect(x, ly, tw, th);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(nhan, x + 4 * k, ly + 2 * k);
+    }
+    const dem = {};                                   // dòng tóm tắt ở góc dưới: "1 người · 1 cốc · 5 khung/s"
+    for (const v of hud.vat) dem[v.nhan] = (dem[v.nhan] || 0) + 1;
+    const dong = (Object.entries(dem).map(([n, c]) => `${c} ${n}`).join(' · ') || 'không thấy vật quen')
+                 + ` · ${hud.fps.toFixed(1)} khung/s`;
+    const tw = ctx.measureText(dong).width + 12 * k, th = 22 * k;
+    ctx.fillStyle = 'rgba(0,0,0,.6)';
+    ctx.fillRect(8 * k, H - th - 8 * k, tw, th);
+    ctx.fillStyle = '#e6edf3';
+    ctx.fillText(dong, 14 * k, H - th - 4 * k);
+  }
+  if (r) {
+    ctx.strokeStyle = '#e5383b';
+    ctx.lineWidth = 2 * k;
+    ctx.strokeRect(...r);
+  }
+}
+
+function yoloBoxAt(p) {
+  // khung YOLO nhỏ nhất chứa điểm p (bấm vào cốc đặt trước người thì chọn cốc)
+  let best = null, dt = 2;
+  for (const v of hud.vat) {
+    const [a, b, c, d] = v.box;
+    if (p[0] >= a && p[0] <= c && p[1] >= b && p[1] <= d && (c - a) * (d - b) < dt) {
+      best = [...v.box]; dt = (c - a) * (d - b);
+    }
+  }
+  return best;
+}
+
+overlay.addEventListener('pointerdown', (e) => {
+  overlay.setPointerCapture(e.pointerId);
+  dragStart = pos(e);
+});
+overlay.addEventListener('pointermove', (e) => {
+  if (dragStart) { dragRect = rectFrom(dragStart, pos(e)); draw(); }
+});
+overlay.addEventListener('pointerup', (e) => {
+  if (!dragStart) return;
+  const p = pos(e), r = rectFrom(dragStart, p);
+  const laBam = r[2] - r[0] < 0.02 && r[3] - r[1] < 0.02;        // bấm 1 lần hay kéo
+  box = laBam ? ((hudOn && hudOn.checked && yoloBoxAt(p)) || squareAround(p)) : r;
+  dragStart = null;
+  dragRect = null;
+  draw();
+});
+function clearBox() { box = null; draw(); }
+
+// Gửi khung hình nhỏ (cạnh dài 640 px) cho YOLO, đợi trả lời rồi mới gửi khung sau, tối đa ~5 khung/giây.
+const hudCanvas = document.createElement('canvas');
+async function hudLoop() {
+  const t0 = performance.now();
+  if (hudOn.checked && video.videoWidth && !document.hidden && !hud.pause) {
+    try {
+      const s = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+      const lat = mirror.checked;
+      drawVideo(hudCanvas, Math.round(video.videoWidth * s), Math.round(video.videoHeight * s), lat);
+      const blob = await new Promise((res) => hudCanvas.toBlob(res, 'image/jpeg', 0.7));
+      const fd = new FormData();
+      fd.append('image', blob, 'f.jpg');
+      const j = await (await fetch('/api/detect', { method: 'POST', body: fd })).json();
+      if (j.vat && lat === mirror.checked) {      // vừa bật/tắt Lật gương thì bỏ kết quả cũ
+        hud.vat = j.vat;
+        const now = performance.now();
+        if (hud.last) hud.fps = hud.fps ? 0.8 * hud.fps + 0.2 * 1000 / (now - hud.last) : 1000 / (now - hud.last);
+        hud.last = now;
+      }
+    } catch (e) { /* mạng chập chờn: bỏ qua khung này */ }
+    draw();
+  } else {
+    hud.last = 0;
+  }
+  setTimeout(hudLoop, Math.max(0, 200 - (performance.now() - t0)));
+}
+if (hudOn) hudOn.onchange = () => { hud.vat = []; hud.last = 0; hud.fps = 0; draw(); };
+document.getElementById('clearBox').onclick = clearBox;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') clearBox(); });
+
+// ---------------------------------------------------------------- chụp khung hình
+// Vẽ khung hình hiện tại của cam lên canvas c, cỡ w×h. lat=true: lật ngang như gương
+// (dời gốc toạ độ sang mép phải rồi nhân x với -1, tức x -> w - x).
+function drawVideo(c, w, h, lat) {
+  c.width = w;                         // đặt lại cỡ canvas cũng xoá phép biến đổi cũ
+  c.height = h;
+  const g = c.getContext('2d');
+  if (lat) { g.translate(w, 0); g.scale(-1, 1); }
+  g.drawImage(video, 0, 0, w, h);
+  return c;
+}
+function captureFrame(lat) {           // độ phân giải GỐC của cam, không phải cỡ hiển thị
+  return drawVideo(document.createElement('canvas'), video.videoWidth, video.videoHeight, lat);
+}
+function makeThumb(frame, b) {
+  // ảnh nhỏ trong khung chat: đúng phần Karen được xem (cả hình hoặc vùng đã chọn)
+  const [x1, y1, x2, y2] = b || [0, 0, 1, 1];
+  const sx = x1 * frame.width, sy = y1 * frame.height;
+  const sw = (x2 - x1) * frame.width, sh = (y2 - y1) * frame.height;
+  const k = Math.min(1, 240 / Math.max(sw, sh));
+  const t = document.createElement('canvas');
+  t.width = Math.round(sw * k); t.height = Math.round(sh * k);
+  t.getContext('2d').drawImage(frame, sx, sy, sw, sh, 0, 0, t.width, t.height);
+  return t.toDataURL('image/jpeg', 0.8);
+}
+
+// ---------------------------------------------------------------- giọng nói
+// Mỗi câu: gửi ngay tới /api/tts (Jetson tạo WAV bằng Piper), rồi phát lần lượt ĐÚNG THỨ TỰ,
+// kể cả khi câu sau tạo xong trước câu trước. speech.gen tăng lên mỗi lần "Im lặng" để
+// bỏ hết các câu cũ còn đang chờ.
+const voiceOn = document.getElementById('voiceOn');      // null nếu web chạy --no-voice
+const speech = { queue: [], playing: false, audio: null, gen: 0, wake: null };
+
+function speak(text) {
+  if (!voiceOn || !voiceOn.checked || !text.trim()) return;
+  const p = fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ text }) })
+    .then((r) => (r.status === 200 ? r.blob() : null)).catch(() => null);
+  speech.queue.push(p);
+  if (!speech.playing) playQueue(speech.gen);
+}
+async function playQueue(gen) {
+  speech.playing = true;
+  while (speech.queue.length && gen === speech.gen) {
+    const blob = await speech.queue.shift();
+    if (!blob || gen !== speech.gen) continue;
+    const url = URL.createObjectURL(blob);
+    speech.audio = new Audio(url);
+    await new Promise((done) => {
+      speech.wake = done;
+      speech.audio.onended = speech.audio.onerror = done;
+      speech.audio.play().catch(done);     // trình duyệt chặn tự phát -> bỏ qua câu này
+    });
+    URL.revokeObjectURL(url);
+  }
+  if (gen === speech.gen) speech.playing = false;
+}
+function hush() {
+  speech.gen++;
+  speech.queue = [];
+  if (speech.audio) speech.audio.pause();
+  if (speech.wake) speech.wake();
+  speech.playing = false;
+}
+if (voiceOn) {
+  document.getElementById('hush').onclick = hush;
+  voiceOn.onchange = () => { if (!voiceOn.checked) hush(); };
+}
+
+// Cắt phần chữ mới thành câu: đọc tới dấu . ! ? … có khoảng trắng phía sau, hoặc xuống dòng.
+// (Không cắt ở "3.5" vì sau dấu chấm không có khoảng trắng.) final=true: đọc nốt phần còn lại.
+function speakNewSentences(full, from, final) {
+  const rest = full.slice(from);
+  let cut = 0, m;
+  const re = /[.!?…](?=\s)|\n/g;
+  while ((m = re.exec(rest))) cut = m.index + m[0].length;
+  if (final) cut = rest.length;
+  if (cut > 0) speak(rest.slice(0, cut));
+  return from + cut;
+}
+
+// ---------------------------------------------------------------- nghe (mic laptop)
+// Bấm "Nói" -> ghi âm. Mỗi 50 ms đo độ to (RMS) của mic: to hơn ngưỡng 150 ms liền = bắt đầu nói;
+// sau đó im lặng 1 giây = nói xong -> tự dừng, gửi đoạn ghi âm cho Jetson (/api/stt) đổi thành chữ.
+const micBtn = document.getElementById('mic');          // null nếu web chạy --no-ears
+const autoSend = document.getElementById('autoSend');
+const level = document.getElementById('level'), levelBar = level.firstElementChild;
+const hint = document.getElementById('hint');
+const VAD = { thr: 0.015, startMs: 150, endMs: 1000, maxMs: 15000, waitMs: 6000, tick: 50 };
+const ear = { stream: null, ctx: null, analyser: null, rec: null, chunks: [], timer: null,
+              heard: false, manual: false, loudMs: 0, quietMs: 0, t0: 0 };
+let hintTimer = null;
+function setHint(t) { hint.textContent = t; clearTimeout(hintTimer); hintTimer = setTimeout(() => hint.textContent = '', 4000); }
+
+async function micStream() {
+  // xin quyền mic lần đầu, sau đó giữ luôn (nút Nói và phần nghe tên dùng chung 1 mic)
+  if (!window.isSecureContext || !navigator.mediaDevices) {
+    throw new Error('trình duyệt chỉ cho dùng mic khi trang mở bằng localhost (qua SSH tunnel)');
+  }
+  if (!ear.stream) {
+    ear.stream = await navigator.mediaDevices.getUserMedia(
+      { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    ear.ctx = new AudioContext();
+    ear.analyser = ear.ctx.createAnalyser();
+    ear.analyser.fftSize = 1024;
+    ear.ctx.createMediaStreamSource(ear.stream).connect(ear.analyser);
+  }
+  return ear.stream;
+}
+
+async function micStart() {
+  hush();                                   // Karen đang nói thì im để khỏi tự nghe chính mình
+  try {
+    await micStream();
+    if (ear.ctx.state === 'suspended') await ear.ctx.resume();
+  } catch (e) {
+    return setHint('Không mở được mic: ' + e.message);
+  }
+  Object.assign(ear, { chunks: [], heard: false, manual: false, loudMs: 0, quietMs: 0, t0: performance.now() });
+  ear.rec = new MediaRecorder(ear.stream);
+  ear.rec.ondataavailable = (e) => { if (e.data.size) ear.chunks.push(e.data); };
+  ear.rec.onstop = micDone;
+  ear.rec.start();
+  micBtn.classList.add('rec');
+  micBtn.textContent = '■ Đang nghe…';
+  level.style.display = 'block';
+  ear.timer = setInterval(vadTick, VAD.tick);
+}
+
+function vadTick() {
+  const buf = new Float32Array(ear.analyser.fftSize);
+  ear.analyser.getFloatTimeDomainData(buf);
+  let s = 0;
+  for (const v of buf) s += v * v;
+  const rms = Math.sqrt(s / buf.length);              // độ to = căn của trung bình bình phương
+  levelBar.style.width = Math.min(100, rms * 800) + '%';
+  if (rms > VAD.thr) {
+    ear.loudMs += VAD.tick; ear.quietMs = 0;
+    if (ear.loudMs >= VAD.startMs) ear.heard = true;
+  } else {
+    ear.quietMs += VAD.tick;
+    if (!ear.heard) ear.loudMs = 0;
+  }
+  const t = performance.now() - ear.t0;
+  if ((ear.heard && ear.quietMs >= VAD.endMs) || t >= VAD.maxMs || (!ear.heard && t >= VAD.waitMs)) micStop();
+}
+
+function micStop(manual) {
+  ear.manual = !!manual;
+  clearInterval(ear.timer);
+  if (ear.rec && ear.rec.state !== 'inactive') ear.rec.stop();     // -> micDone
+  micBtn.classList.remove('rec');
+  level.style.display = 'none';
+}
+
+async function micDone() {
+  micBtn.textContent = '🎤 Nói';
+  if (!ear.heard && !ear.manual) return setHint('Không nghe thấy gì. Nói to hơn hoặc lại gần mic nhé.');
+  await transcribe(new Blob(ear.chunks, { type: ear.rec.mimeType || 'audio/webm' }));
+}
+
+// Gửi đoạn ghi âm (của nút Nói hoặc sau khi gọi tên) cho PhoWhisper, rồi hỏi Karen câu đó.
+async function transcribe(blob) {
+  micBtn.disabled = true;
+  micBtn.textContent = '… đang nghe lại';
+  hud.pause = true;                         // tạm dừng HUD để PhoWhisper dùng hết CPU
+  try {
+    const fd = new FormData();
+    fd.append('audio', blob, 'mic');
+    const r = await fetch('/api/stt', { method: 'POST', body: fd });
+    const j = await r.json();
+    if (!r.ok || j.error) throw new Error(j.error || r.status);
+    if (!j.text) return setHint('Không nghe rõ, bạn nói lại nhé.');
+    if (autoSend.checked && !sendBtn.disabled) submit(j.text, j.stats);
+    else { q.value = j.text; q.focus(); }               // không tự gửi: để bạn sửa rồi Enter
+  } catch (e) {
+    setHint('Lỗi khi nghe: ' + e.message);
+  } finally {
+    hud.pause = false;
+    micBtn.disabled = false;
+    micBtn.textContent = '🎤 Nói';
+  }
+}
+
+if (micBtn) {
+  micBtn.onclick = () => {
+    if (wk.rec) wakeRecStop(true);                                    // đang ghi câu hỏi sau khi gọi tên
+    else if (ear.rec && ear.rec.state === 'recording') micStop(true);
+    else micStart();
+  };
+  document.addEventListener('keydown', (e) => {      // phím Space = bấm nút Nói (khi không đang gõ chữ)
+    if (e.code === 'Space' && !e.repeat && e.target !== q && !micBtn.disabled) {
+      e.preventDefault();
+      micBtn.click();
+    }
+  });
+}
+
+// ---------------------------------------------------------------- gọi tên "Karen"
+// Mic mở liên tục. AudioWorklet chép âm thanh -> đổi về 16 kHz -> cắt thành khung 100 ms.
+// Luôn giữ 3 giây gần nhất (wk.hist). Khi được phép nghe tên, cứ 2 khung (200 ms) gửi 1 lần tới
+// /api/wake. Jetson báo "nghe thấy Karen khi nghe tới mẫu thứ N" -> kêu bíp, tìm chỗ tên vừa dứt
+// (questionStart) rồi lấy âm thanh từ đó (đã nằm sẵn trong wk.hist, nên nói liền một hơi
+// "Karen, trước mặt tôi có gì?" cũng không mất chữ)
+// cho tới khi im 1 giây -> đóng thành file WAV -> transcribe() y như nút Nói.
+// Tạm nghỉ khi Karen đang trả lời/đang nói (và 0,6 s sau đó) hoặc đang ghi âm: tránh tự nghe chính mình.
+const wakeOn = document.getElementById('wakeOn');        // null nếu web chạy --no-ears / --no-wake
+const wakeLevel = document.getElementById('wakeLevel');
+const wakeDot = document.getElementById('wakeDot');
+const SR16 = 16000, KHUNG = 1600;                        // 1 khung = 100 ms ở 16 kHz
+const CHO_BAM = '👆 Bấm vào trang một lần để Karen bắt đầu nghe tên (trình duyệt chặn âm thanh tới khi bạn bấm).';
+const wk = { ctx: null, id: Math.random().toString(36).slice(2), pos: 0, part: new Float32Array(0),
+             hist: [], out: [], sending: false, fresh: true, nghiDen: 0, rec: null, bipHet: 0 };
+
+// Chạy trong luồng âm thanh của trình duyệt: gom ~50 ms mẫu rồi gửi ra trang.
+const WORKLET = `
+class ThuAm extends AudioWorkletProcessor {
+  constructor() { super(); this.buf = []; this.n = 0; }
+  process(inputs) {
+    const c = inputs[0] && inputs[0][0];
+    if (c) {
+      this.buf.push(c.slice(0)); this.n += c.length;
+      if (this.n >= sampleRate / 20) {
+        const out = new Float32Array(this.n); let o = 0;
+        for (const b of this.buf) { out.set(b, o); o += b.length; }
+        this.port.postMessage(out, [out.buffer]); this.buf = []; this.n = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('thu-am', ThuAm);`;
+
+// Đổi về 16 kHz: mỗi mẫu mới = trung bình các mẫu cũ rơi vào cùng ô thời gian (mic 48 kHz -> ô 3 mẫu).
+// Lấy trung bình = lọc bỏ bớt tần số cao trước khi bỏ mẫu, đủ tốt cho giọng nói.
+function makeResampler(sr) {
+  if (sr === SR16) return (x) => x;
+  const r = sr / SR16;
+  let tong = 0, dem = 0, t = 0;
+  return (x) => {
+    const out = new Float32Array(Math.ceil(x.length / r) + 1);
+    let n = 0;
+    for (let i = 0; i < x.length; i++) {
+      tong += x[i]; dem++; t++;
+      if (t >= r) { out[n++] = tong / dem; tong = 0; dem = 0; t -= r; }
+    }
+    return out.subarray(0, n);
+  };
+}
+
+async function wakeStart() {
+  if (!wakeOn || !wakeOn.checked) return wakeUI();
+  try {
+    if (!wk.ctx) {
+      const stream = await micStream();
+      let src;
+      try {          // xin trình duyệt tự đổi mic về 16 kHz (Chrome/Edge làm được)
+        wk.ctx = new AudioContext({ sampleRate: SR16 });
+        src = wk.ctx.createMediaStreamSource(stream);
+      } catch (e) {  // không được thì để tần số gốc, tự đổi bằng makeResampler
+        wk.ctx = new AudioContext();
+        src = wk.ctx.createMediaStreamSource(stream);
+      }
+      await wk.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })));
+      const node = new AudioWorkletNode(wk.ctx, 'thu-am');
+      const doiTan = makeResampler(wk.ctx.sampleRate);
+      node.port.onmessage = (e) => wakeAudio(doiTan(e.data));
+      const im = wk.ctx.createGain();
+      im.gain.value = 0;                    // nối ra loa với âm lượng 0 thì trình duyệt mới chạy node
+      src.connect(node).connect(im).connect(wk.ctx.destination);
+      wk.ctx.onstatechange = wakeUI;
+    }
+    if (wk.ctx.state !== 'running') {
+      wk.ctx.resume().catch(() => {});      // chưa bấm gì vào trang thì trình duyệt chưa cho chạy
+      clearTimeout(hintTimer);
+      hint.textContent = CHO_BAM;
+    }
+  } catch (e) {
+    setHint('Không bật được nghe tên: ' + e.message);
+  }
+  wakeUI();
+}
+
+function wakeAllowed() {
+  return wakeOn.checked && !wk.rec && !(ear.rec && ear.rec.state === 'recording') && !micBtn.disabled
+         && performance.now() > wk.nghiDen;
+}
+
+function wakeUI() {
+  if (!wakeDot) return;
+  const chay = wk.ctx && wk.ctx.state === 'running';
+  const cho = chay && wakeAllowed();
+  wakeDot.className = 'dot' + (wk.rec ? ' rec' : cho ? ' on' : '');
+  wakeDot.title = wk.rec ? 'Đang ghi câu hỏi' : !wakeOn.checked ? 'Đã tắt nghe tên'
+    : !chay ? 'Bấm vào trang một lần để bắt đầu' : cho ? 'Đang chờ bạn gọi "Karen"' : 'Tạm nghỉ (Karen đang trả lời / đang nói)';
+  if (chay && hint.textContent === CHO_BAM) hint.textContent = '';
+}
+
+function wakeAudio(x) {               // ghép mẩu mới vào phần dư lần trước, cắt thành khung 100 ms
+  const all = new Float32Array(wk.part.length + x.length);
+  all.set(wk.part);
+  all.set(x, wk.part.length);
+  let i = 0;
+  for (; i + KHUNG <= all.length; i += KHUNG) wakeFrame(all.slice(i, i + KHUNG));
+  wk.part = all.slice(i);
+}
+
+function wakeFrame(pcm) {
+  const f = { pos: wk.pos, pcm };     // pos = mẫu đầu khung là mẫu thứ mấy kể từ lúc bật mic
+  wk.pos += KHUNG;
+  wk.hist.push(f);
+  if (wk.hist.length > 30) wk.hist.shift();
+  if (wk.rec) return wakeRecFrame(f);
+  if (sendBtn.disabled || speech.playing || micBtn.disabled || (ear.rec && ear.rec.state === 'recording')) {
+    wk.nghiDen = performance.now() + 600;     // Karen còn đang bận: nghỉ thêm 0,6 s sau khi xong
+  }
+  if (wakeAllowed()) {
+    wk.out.push(f);
+    if (wk.out.length > 10) { wk.out = wk.out.slice(-2); wk.fresh = true; }   // mạng chậm: bỏ bớt, nghe lại từ đầu
+    wakeSend();
+  } else {
+    wk.out = [];
+    wk.fresh = true;                  // lần sau gửi tiếp thì Jetson mở stream mới (âm thanh bị đứt quãng)
+  }
+  wakeUI();
+}
+
+async function wakeSend() {
+  if (wk.sending || wk.out.length < 2) return;
+  wk.sending = true;
+  const frames = wk.out;
+  wk.out = [];
+  const pcm = new Int16Array(frames.length * KHUNG);
+  frames.forEach((f, k) => { for (let j = 0; j < KHUNG; j++) pcm[k * KHUNG + j] = Math.max(-1, Math.min(1, f.pcm[j])) * 32767; });
+  const url = `/api/wake?id=${wk.id}&pos=${frames[0].pos}&nhay=${wakeLevel.value}${wk.fresh ? '&moi=1' : ''}`;
+  wk.fresh = false;
+  try {
+    const r = await fetch(url, { method: 'POST', body: pcm.buffer, headers: { 'Content-Type': 'application/octet-stream' } });
+    const j = await r.json();
+    if (j.hit && wakeAllowed()) wakeHeard(j.hit);
+  } catch (e) {
+    wk.fresh = true;
+  }
+  wk.sending = false;
+  wakeSend();
+}
+
+function beep() {                     // 2 nốt ngắn: "Karen đang nghe đây"
+  const c = wk.ctx, t = c.currentTime;
+  [[660, 0], [990, 0.09]].forEach(([hz, dt]) => {
+    const o = c.createOscillator(), g = c.createGain();
+    o.frequency.value = hz;
+    g.gain.setValueAtTime(0, t + dt);
+    g.gain.linearRampToValueAtTime(0.15, t + dt + 0.01);
+    g.gain.linearRampToValueAtTime(0, t + dt + 0.08);
+    o.connect(g).connect(c.destination);
+    o.start(t + dt);
+    o.stop(t + dt + 0.09);
+  });
+}
+
+// Câu hỏi bắt đầu từ đâu? Model xử lý theo khối ~0,32 s nên báo tên trễ 0,14-0,44 s sau khi tên dứt
+// (hit.mau = nghe tới mẫu thứ mấy thì bắt được). Tìm ô 50 ms YÊN NHẤT trong [mau - 0,45 s, mau + 0,1 s]:
+// đó là khoảng nghỉ giữa "Karen" và câu hỏi (nói liền một hơi thì vẫn có chỗ ngắt ngắn sau dấu phẩy).
+function questionStart(mau) {
+  const p0 = wk.hist[0].pos, all = new Float32Array(wk.hist.length * KHUNG);
+  wk.hist.forEach((f, k) => all.set(f.pcm, k * KHUNG));
+  const lo = Math.max(0, mau - 7200 - p0), hi = Math.min(all.length - 800, mau + 1600 - p0);
+  let best = Infinity, bw = lo;
+  for (let w = lo; w <= hi; w += 160) {            // trượt từng 10 ms
+    let s = 0;
+    for (let j = w; j < w + 800; j++) s += all[j] * all[j];
+    if (s < best) { best = s; bw = w; }
+  }
+  return p0 + bw + 400;                             // giữa ô yên nhất
+}
+
+function wakeHeard(hit) {
+  hush();
+  hit.het = questionStart(hit.mau);
+  beep();
+  wk.bipHet = wk.pos + 3 * KHUNG;     // 300 ms tới mic có thể thu lại tiếng bíp: không tính là "bắt đầu nói"
+  wk.out = [];
+  wk.fresh = true;
+  wk.rec = { frames: [], heard: false, loudMs: 0, quietMs: 0, ms: 0 };
+  setHint(`Nghe thấy "${hit.tu}", mời bạn nói…`);
+  micBtn.classList.add('rec');
+  micBtn.textContent = '■ Đang nghe…';
+  level.style.display = 'block';
+  for (const f of wk.hist) {          // phần đã thu từ chỗ tên dứt tới giờ
+    if (!wk.rec) break;
+    if (f.pos + KHUNG <= hit.het) continue;
+    wakeRecFrame(f.pos >= hit.het ? f : { pos: hit.het, pcm: f.pcm.subarray(hit.het - f.pos) });
+  }
+  wakeUI();
+}
+
+function wakeRecFrame(f) {            // giống vadTick của nút Nói, nhưng tính trên từng khung 100 ms
+  const R = wk.rec, ms = f.pcm.length / 16;
+  R.frames.push(f.pcm);
+  let s = 0;
+  for (const v of f.pcm) s += v * v;
+  const rms = Math.sqrt(s / f.pcm.length);
+  levelBar.style.width = Math.min(100, rms * 800) + '%';
+  R.ms += ms;
+  const to = rms > VAD.thr && !(f.pos >= wk.bipHet - 3 * KHUNG && f.pos < wk.bipHet);
+  if (to) {
+    R.loudMs += ms; R.quietMs = 0;
+    if (R.loudMs >= VAD.startMs) R.heard = true;
+  } else {
+    R.quietMs += ms;
+    if (!R.heard) R.loudMs = 0;
+  }
+  if ((R.heard && R.quietMs >= VAD.endMs) || R.ms >= VAD.maxMs || (!R.heard && R.ms >= VAD.waitMs)) wakeRecStop(false);
+}
+
+async function wakeRecStop(manual) {
+  const R = wk.rec;
+  if (!R) return;
+  wk.rec = null;
+  wk.nghiDen = performance.now() + 600;
+  micBtn.classList.remove('rec');
+  micBtn.textContent = '🎤 Nói';
+  level.style.display = 'none';
+  wakeUI();
+  if (!R.heard && !manual) return setHint('Không nghe thấy câu hỏi. Gọi "Karen" rồi nói nhé.');
+  await transcribe(wavBlob(R.frames));
+}
+
+function wavBlob(frames) {            // ghép các khung thành file WAV 16 kHz, 16 bit, 1 kênh
+  const n = frames.reduce((s, f) => s + f.length, 0);
+  const b = new DataView(new ArrayBuffer(44 + 2 * n));
+  const chu = (o, s) => { for (let i = 0; i < s.length; i++) b.setUint8(o + i, s.charCodeAt(i)); };
+  chu(0, 'RIFF'); b.setUint32(4, 36 + 2 * n, true); chu(8, 'WAVE'); chu(12, 'fmt ');
+  b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, SR16, true); b.setUint32(28, SR16 * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true);
+  chu(36, 'data'); b.setUint32(40, 2 * n, true);
+  let o = 44;
+  for (const f of frames) for (const v of f) { b.setInt16(o, Math.max(-1, Math.min(1, v)) * 32767, true); o += 2; }
+  return new Blob([b], { type: 'audio/wav' });
+}
+
+if (wakeOn) {
+  try {
+    wakeOn.checked = localStorage.getItem('karen.wake') !== '0';
+    wakeLevel.value = localStorage.getItem('karen.wakeLevel') || '3';
+  } catch (e) { /* chế độ ẩn danh */ }
+  wakeOn.onchange = () => {
+    try { localStorage.setItem('karen.wake', wakeOn.checked ? '1' : '0'); } catch (e) {}
+    if (wakeOn.checked) wakeStart(); else wakeUI();
+  };
+  wakeLevel.onchange = () => {
+    try { localStorage.setItem('karen.wakeLevel', wakeLevel.value); } catch (e) {}
+    wk.fresh = true;
+  };
+  const moKhoa = () => { if (wk.ctx && wk.ctx.state !== 'running') wk.ctx.resume().catch(() => {}); };
+  document.addEventListener('pointerdown', moKhoa);
+  document.addEventListener('keydown', moKhoa);
+  wakeStart();
+}
+
+// ---------------------------------------------------------------- chat
+function addMsg(who, text, imgUrl) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + who;
+  if (imgUrl) { const img = document.createElement('img'); img.src = imgUrl; div.appendChild(img); }
+  const t = document.createElement('div');
+  t.className = 'txt';
+  t.textContent = text;                // textContent: không bao giờ chạy HTML do model viết ra
+  div.appendChild(t);
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+  return div;
+}
+
+async function ask(question, sttStats) {
+  const fd = new FormData();
+  fd.append('question', question);
+  if (sttStats) fd.append('from_voice', '1');   // báo Karen: câu này do máy nghe chép lại
+  let thumb = null, anhThat = false;
+  if (sendImage.checked && video.videoWidth) {
+    // Gửi đúng hình đang thấy (đã lật nếu bật Lật gương); riêng câu hỏi đọc chữ thì gửi ảnh thật.
+    anhThat = mirror.checked && laDocChu(question);
+    const b = box && anhThat ? flipX(box) : box;
+    const frame = captureFrame(mirror.checked && !anhThat);
+    const blob = await new Promise((r) => frame.toBlob(r, 'image/jpeg', 0.92));
+    fd.append('image', blob, 'frame.jpg');
+    if (b) fd.append('box', JSON.stringify(b));
+    thumb = makeThumb(frame, b);
+  }
+  const u = addMsg('user', question, thumb);
+  const ghiChu = [];
+  if (sttStats) ghiChu.push(`🎤 ${sttStats.giay_am_thanh}s giọng nói → chữ trong ${sttStats.giay_nghe}s`);
+  if (anhThat) ghiChu.push('ảnh gửi đi không lật, để Karen đọc được chữ');
+  if (ghiChu.length) {
+    const st = document.createElement('div');
+    st.className = 'stats';
+    st.textContent = ghiChu.join(' · ');
+    u.appendChild(st);
+  }
+  const k = addMsg('karen', '');
+  k.classList.add('typing');
+  const txt = k.querySelector('.txt');
+
+  const res = await fetch('/api/ask', { method: 'POST', body: fd });
+  if (!res.ok) { txt.textContent = 'Lỗi: ' + (await res.text()); k.classList.add('err'); return; }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '', spoken = 0;            // spoken: đã gửi đi đọc tới ký tự thứ mấy
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {           // mỗi dòng là 1 gói JSON
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      const g = JSON.parse(line);
+      if (g.text) {
+        txt.textContent += g.text;
+        log.scrollTop = log.scrollHeight;
+        spoken = speakNewSentences(txt.textContent, spoken, false);
+      }
+      if (g.error) { txt.textContent = g.error; k.classList.add('err'); }
+      if (g.done) {
+        speakNewSentences(txt.textContent, spoken, true);
+        const s = g.stats, st = document.createElement('div');
+        st.className = 'stats';
+        st.textContent = `${s.giay_tong}s (chữ đầu tiên sau ${s.giay_chu_dau_tien}s)` +
+          (s.anh_gui_di ? ` · ảnh gửi đi ${s.anh_gui_di[0]}×${s.anh_gui_di[1]}` : ' · không ảnh') +
+          ` · ${s.token_vao} token vào`;
+        k.appendChild(st);
+      }
+    }
+  }
+  k.classList.remove('typing');
+}
+
+async function submit(question, sttStats) {
+  question = question.trim();
+  if (!question || sendBtn.disabled) return;
+  hush();                              // hỏi câu mới thì Karen thôi đọc câu cũ
+  sendBtn.disabled = true;
+  q.value = '';
+  try { await ask(question, sttStats); }
+  catch (e) { addMsg('karen err', 'Lỗi kết nối: ' + e.message); }
+  finally { sendBtn.disabled = false; q.focus(); }
+}
+document.getElementById('form').onsubmit = (e) => { e.preventDefault(); submit(q.value); };
+q.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(q.value); }
+});
+document.querySelectorAll('.chip').forEach((c) => c.onclick = () => submit(c.textContent));
+document.getElementById('reset').onclick = async () => {
+  await fetch('/api/reset', { method: 'POST' });
+  log.innerHTML = '';
+};
+
+startCam();
+</script>
+</body>
+</html>

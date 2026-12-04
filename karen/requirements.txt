@@ -1,0 +1,12 @@
+# Thư viện Karen cần khi chạy (Jetson Orin Nano, aarch64, Python 3.10).
+# Đã thử cài vào venv mới với đúng các bản này (4/12/2026).
+#   python3 -m venv venv && venv/bin/pip install -r karen/requirements.txt
+flask==3.1.3
+numpy==2.2.6
+pillow==12.3.0
+requests==2.34.2         # gọi Ollama
+faster-whisper==1.2.1    # tai: PhoWhisper (CTranslate2, CPU)
+onnxruntime==1.23.2      # mắt: YOLO11n (CPU)
+piper-tts==1.8.0         # giọng nói
+sherpa-onnx==2.0.3       # nghe gọi tên "Karen"
+sentencepiece==0.2.3

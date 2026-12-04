@@ -1,0 +1,12 @@
+# Repo này chỉ chứa Karen. Các phần khác của project1 (dog/, plate/, leaf/, data/, models/, venv/, outputs/...)
+# nằm trên máy nhưng KHÔNG đưa lên GitHub: bỏ qua hết, rồi chỉ mở lại những gì của Karen.
+/*
+!/.gitignore
+!/karen/
+!/docs/
+/docs/*
+!/docs/README.md
+!/docs/bao_cao_karen.html
+
+__pycache__/
+*.pyc
